@@ -1,5 +1,5 @@
 name: URDF drive check
-description: Compare wheel collisions with Gazebo Sim DiffDrive parameters
+description: Compare URDF wheels with Gazebo Sim or ros2_control parameters
 inputs:
   model:
     description: Path to expanded URDF or trusted Xacro
@@ -8,6 +8,14 @@ inputs:
     description: Expand trusted Xacro using preinstalled xacro
     default: 'false'
     required: false
+  controller:
+    description: Path to ros2_control YAML (requires preinstalled PyYAML)
+    required: false
+    default: ''
+  controller-name:
+    description: Controller key in parameter YAML
+    required: false
+    default: ''
   tolerance:
     description: Linear tolerance in metres
     default: '0.001'
@@ -19,9 +27,13 @@ runs:
       env:
         MODEL: ${{ inputs.model }}
         EXPAND: ${{ inputs.xacro }}
+        CONFIG: ${{ inputs.controller }}
+        NODE: ${{ inputs['controller-name'] }}
         TOL: ${{ inputs.tolerance }}
       run: |
         args=()
+        if [[ -n "$CONFIG" ]]; then args+=("--controller=$CONFIG"); fi
+        if [[ -n "$NODE" ]]; then args+=("--controller-name=$NODE"); fi
         case "$EXPAND" in
           true) args+=(--xacro) ;;
           false) ;;

@@ -1,0 +1,14 @@
+controller_manager:
+  ros__parameters:
+    update_rate: 50
+    diff_drive_controller:
+      type: diff_drive_controller/DiffDriveController
+
+diff_drive_controller:
+  ros__parameters:
+    left_wheel_names: [front_left_spin, rear_left_spin]
+    right_wheel_names: [rear_right_spin, front_right_spin]
+    wheel_separation: 0.4
+    wheel_radius: 0.08
+    position_feedback: true
+    open_loop: false

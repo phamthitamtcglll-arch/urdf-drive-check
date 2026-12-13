@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "urdf-drive-check"
 version = "0.1.0"
-description = "Cross-check URDF wheel collision geometry against Gazebo Sim DiffDrive settings."
+description = "Check URDF wheel geometry against Gazebo Sim DiffDrive or ros2_control."
 requires-python = ">=3.10"
 license = "MIT"
 readme = "README.md"
@@ -17,4 +17,5 @@ drivecheck = "drivecheck:main"
 py-modules = ["drivecheck"]
 
 [project.optional-dependencies]
+control = ["PyYAML>=6.0.2,<7"]
 xacro = ["xacro==2.1.1"]

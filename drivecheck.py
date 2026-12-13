@@ -1,4 +1,4 @@
-"""Static checks for a two-wheel Gazebo Sim DiffDrive in URDF."""
+"""Check URDF wheels against Gazebo DiffDrive or ros2_control parameters."""
 import argparse
 import json
 import math
@@ -48,7 +48,97 @@ def index(root, tag):
     return out
 
 
-def inspect(root, tol):
+SIDES = ("left", "right")
+
+
+def controller_config(path, controller, root, fail):
+    """Read one explicit controller block, with no parameter merging."""
+    import yaml
+
+    class UniqueLoader(yaml.SafeLoader):
+        def construct_mapping(self, node, deep=False):
+            result = super().construct_mapping(node, deep)
+            if len(result) != len(node.value):
+                raise ValueError("duplicate YAML keys")
+            return result
+
+        def compose_node(self, parent, index):
+            if self.check_event(yaml.AliasEvent):
+                raise ValueError("YAML aliases are unsupported")
+            return super().compose_node(parent, index)
+
+    try:
+        doc = yaml.load(path.read_text(encoding="utf-8-sig"), Loader=UniqueLoader)
+    except (yaml.YAMLError, RecursionError) as exc:
+        raise ValueError(f"invalid controller YAML: {exc}") from exc
+    block = doc.get(controller) if isinstance(doc, dict) else None
+    cfg = block.get("ros__parameters") if isinstance(block, dict) else None
+    if not isinstance(cfg, dict):
+        raise ValueError(f"expected {controller} with ros__parameters")
+
+    def dimension(key, default=None):
+        value = cfg.get(key, default)
+        if type(value) not in (int, float):
+            raise ValueError(f"{key} requires a number")
+        return positive(value)
+
+    def flag(key, default):
+        value = cfg.get(key, default)
+        if type(value) is not bool:
+            raise ValueError(f"{key} requires a boolean")
+        return value
+
+    names = {s: cfg.get(s + "_wheel_names") for s in SIDES}
+    validate_names(names)
+    radius = dimension("wheel_radius")
+    radii = {s: radius * dimension(s + "_wheel_radius_multiplier", 1) for s in SIDES}
+    track = dimension("wheel_separation") * dimension("wheel_separation_multiplier", 1)
+    state = "position" if flag("position_feedback", True) else "velocity"
+    feedback = not flag("open_loop", False)
+    for name in names["left"] + names["right"]:
+        nodes = [j for j in root.findall("ros2_control/joint") if j.get("name") == name]
+        if len(nodes) != 1:
+            fail("CONTROL", f"{name}: expected one ros2_control joint declaration")
+            continue
+        joint = nodes[0]
+        if joint.find("command_interface[@name='velocity']") is None:
+            fail("COMMAND", f"{name}: missing velocity command interface")
+        if feedback and joint.find(f"state_interface[@name='{state}']") is None:
+            fail("FEEDBACK", f"{name}: missing {state} state interface")
+    return names, radii, track
+
+
+def validate_names(names):
+    for side, values in names.items():
+        if not isinstance(values, list) or not values or not all(
+                isinstance(v, str) and v.strip() for v in values):
+            raise ValueError(f"expected a nonempty list of {side} joints")
+    all_names = names["left"] + names["right"]
+    if len(set(all_names)) != len(all_names) or len(names["left"]) != len(names["right"]):
+        raise ValueError("expected equal wheel counts and distinct joint names")
+
+
+def gazebo_config(root, fail):
+    drives = [p for p in root.findall("./gazebo/plugin")
+              if p.get("name") == "gz::sim::systems::DiffDrive"]
+    if len(drives) != 1:
+        raise ValueError("expected one robot-level gz::sim::systems::DiffDrive")
+    drive = drives[0]
+    if not drive.get("filename"):
+        fail("PLUGIN", "missing DiffDrive filename")
+    names = {s: [(n.text or "").strip() for n in drive.findall(s + "_joint")] for s in SIDES}
+    validate_names(names)
+
+    def field(tag):
+        nodes = drive.findall(tag)
+        if len(nodes) != 1:
+            raise ValueError(f"specify exactly one explicit {tag}")
+        return positive(nodes[0].text)
+
+    return names, dict.fromkeys(SIDES, field("wheel_radius")), field("wheel_separation")
+
+
+def inspect(root, tol, controller=None, controller_name="diff_drive_controller"):
     issues, measured = [], {}
 
     def fail(code, message):
@@ -61,25 +151,13 @@ def inspect(root, tol):
     if root.tag != "robot" or not root.get("name"):
         raise ValueError("expected named URDF robot")
     links, joints = index(root, "link"), index(root, "joint")
-    drives = [p for p in root.findall("./gazebo/plugin")
-              if p.get("name") == "gz::sim::systems::DiffDrive"]
-    if len(drives) != 1:
-        raise ValueError("expected one robot-level gz::sim::systems::DiffDrive")
-    drive = drives[0]
-    if not drive.get("filename"):
-        fail("PLUGIN", "missing DiffDrive filename")
+    if controller is None:
+        names, radii, separation = gazebo_config(root, fail)
+    else:
+        names, radii, separation = controller_config(controller, controller_name, root, fail)
+    parents, children = [], []
 
-    def field(tag):
-        nodes = drive.findall(tag)
-        if len(nodes) != 1 or not (nodes[0].text or "").strip():
-            raise ValueError(f"specify exactly one explicit {tag}")
-        return nodes[0].text.strip()
-
-    radius = positive(field("wheel_radius"))
-    separation = positive(field("wheel_separation"))
-    parents, centers, children = [], [], []
-    for side in ("left", "right"):
-        name = field(side + "_joint")
+    def measure(name, radius):
         joint = joints.get(name)
         if joint is None:
             raise ValueError(f"unknown joint {name}")
@@ -115,19 +193,34 @@ def inspect(root, tol):
         if math.hypot(offset[0], offset[2]) > tol:
             fail("ECCENTRIC", f"{name}: collision center off axle")
         center = tuple(a+b for a, b in zip(vector(origin, "xyz"), offset))
-        centers.append(center)
-        measured[side] = dict(joint=name, center_m=center, radius_m=r)
+        return dict(joint=name, center_m=center, radius_m=r)
 
-    if parents[0] != parents[1] or children[0] == children[1] or set(parents) & set(children):
-        raise ValueError("require two distinct wheels directly attached to a common parent")
-    left, right = centers
-    track = left[1] - right[1]
-    measured["track_m"] = track
-    if track <= 0:
-        fail("SIDE", "left wheel must have greater Y than right")
-    compare("TRACK", "left Y minus right Y", track, separation)
-    compare("STAGGER", "left X minus right X", left[0]-right[0], 0)
-    compare("HEIGHT", "left Z minus right Z", left[2]-right[2], 0)
+    wheels = {s: sorted((measure(n, radii[s]) for n in names[s]),
+                        key=lambda w: -w["center_m"][0]) for s in SIDES}
+    if len(set(parents)) != 1 or len(set(children)) != len(children) or set(parents) & set(children):
+        raise ValueError("require distinct wheels directly attached to a common parent")
+    axles = []
+    for i, (a, b) in enumerate(zip(wheels["left"], wheels["right"]), 1):
+        left, right = a["center_m"], b["center_m"]
+        track = left[1] - right[1]
+        label = f"axle {i} ({a['joint']}, {b['joint']})"
+        if track <= 0:
+            fail("SIDE", f"{label}: left wheel must have greater Y than right")
+        compare("TRACK", label, track, separation)
+        compare("STAGGER", label + " X difference", left[0]-right[0], 0)
+        compare("HEIGHT", label + " Z difference", left[2]-right[2], 0)
+        if i > 1:
+            for side, wheel in zip(SIDES, (a, b)):
+                first = wheels[side][0]["center_m"]
+                y, z = wheel["center_m"][1:]
+                compare("ROW", wheel["joint"] + " Y", y, first[1])
+                compare("HEIGHT", wheel["joint"] + " Z", z, first[2])
+                if abs(wheel["center_m"][0] - wheels[side][i-2]["center_m"][0]) <= tol:
+                    fail("OVERLAP", f"{label}: indistinguishable {side} axle X positions")
+        axles.append(dict(left=a, right=b, track_m=track))
+    measured["axles"] = axles
+    if len(axles) == 1:
+        measured.update(axles[0])
     return measured, issues
 
 
@@ -138,6 +231,8 @@ def main(argv=None):
     parser.add_argument("--arg", action="append", default=[], metavar="KEY:=VALUE")
     parser.add_argument("--tol", default="0.001", help="absolute tolerance in metres")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--controller", type=Path, help="ros2_control parameter YAML instead of Gazebo plugin")
+    parser.add_argument("--controller-name", help="top-level YAML key (default diff_drive_controller)")
     args = parser.parse_args(argv)
     measured = {}
     try:
@@ -158,9 +253,11 @@ def main(argv=None):
             if "<!DOCTYPE" in raw or "xacro:" in raw:
                 raise ValueError("expected expanded XML without DTD")
             root = ET.fromstring(raw)
-        measured, issues = inspect(root, tol)
+        if args.controller_name is not None and not args.controller:
+            raise ValueError("--controller-name requires --controller")
+        measured, issues = inspect(root, tol, args.controller, args.controller_name or "diff_drive_controller")
         status = int(bool(issues))
-    except (OSError, ValueError, ET.ParseError, ImportError) as exc:
+    except (OSError, ValueError, OverflowError, ET.ParseError, ImportError) as exc:
         issues = [dict(code="INPUT", message=str(exc))]
         status = 2
     if args.json:
@@ -169,7 +266,8 @@ def main(argv=None):
         for issue in issues:
             print(issue["code"], ascii(issue["message"]))
         if measured:
-            print(f"track={measured['track_m']:.6g} m, issues={len(issues)}")
+            tracks = ", ".join(f"{a['track_m']:.6g}" for a in measured["axles"])
+            print(f"track={tracks} m, issues={len(issues)}")
     return status
 
 
