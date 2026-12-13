@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "urdf-drive-check"
-version = "0.1.0"
+version = "0.2.0"
 description = "Check URDF wheel geometry against Gazebo Sim DiffDrive or ros2_control."
 requires-python = ">=3.10"
 license = "MIT"

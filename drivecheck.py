@@ -138,7 +138,7 @@ def gazebo_config(root, fail):
     return names, dict.fromkeys(SIDES, field("wheel_radius")), field("wheel_separation")
 
 
-def inspect(root, tol, controller=None, controller_name="diff_drive_controller"):
+def inspect(root, tol, controller=None, controller_name="diff_drive_controller", twist=None):
     issues, measured = [], {}
 
     def fail(code, message):
@@ -202,9 +202,10 @@ def inspect(root, tol, controller=None, controller_name="diff_drive_controller")
     axles = []
     for i, (a, b) in enumerate(zip(wheels["left"], wheels["right"]), 1):
         left, right = a["center_m"], b["center_m"]
-        track = left[1] - right[1]
+        signed_y = left[1] - right[1]
+        track = abs(signed_y)
         label = f"axle {i} ({a['joint']}, {b['joint']})"
-        if track <= 0:
+        if signed_y <= 0:
             fail("SIDE", f"{label}: left wheel must have greater Y than right")
         compare("TRACK", label, track, separation)
         compare("STAGGER", label + " X difference", left[0]-right[0], 0)
@@ -217,7 +218,24 @@ def inspect(root, tol, controller=None, controller_name="diff_drive_controller")
                 compare("HEIGHT", wheel["joint"] + " Z", z, first[2])
                 if abs(wheel["center_m"][0] - wheels[side][i-2]["center_m"][0]) <= tol:
                     fail("OVERLAP", f"{label}: indistinguishable {side} axle X positions")
-        axles.append(dict(left=a, right=b, track_m=track))
+        axles.append(dict(left=a, right=b, track_m=track, signed_y_m=signed_y))
+    if twist is not None:
+        v, w = map(number, twist)
+        for side, sign in zip(SIDES, (-1, 1)):
+            if radii[side] <= 0:
+                raise ValueError("invalid effective radius")
+            speed = (v + sign*w*separation/2) / radii[side]
+            if not math.isfinite(speed):
+                raise ValueError("invalid wheel speed")
+            for wheel in wheels[side]:
+                name = wheel["joint"]
+                limits = joints[name].findall("limit")
+                if len(limits) != 1 or limits[0].get("velocity") is None:
+                    raise ValueError(f"{name}: --twist requires a URDF velocity limit")
+                cap = positive(limits[0].get("velocity"))
+                wheel.update(required_rad_s=speed, limit_rad_s=cap)
+                if abs(speed) > cap and not math.isclose(abs(speed), cap, rel_tol=1e-12):
+                    fail("SPEED", f"{name}: required {speed:.6g} rad/s, limit +/-{cap:.6g} rad/s")
     measured["axles"] = axles
     if len(axles) == 1:
         measured.update(axles[0])
@@ -231,6 +249,8 @@ def main(argv=None):
     parser.add_argument("--arg", action="append", default=[], metavar="KEY:=VALUE")
     parser.add_argument("--tol", default="0.001", help="absolute tolerance in metres")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--twist", nargs=2, metavar=("V", "W"),
+                        help="compare nominal wheel speeds with URDF limits (m/s, rad/s)")
     parser.add_argument("--controller", type=Path, help="ros2_control parameter YAML instead of Gazebo plugin")
     parser.add_argument("--controller-name", help="top-level YAML key (default diff_drive_controller)")
     args = parser.parse_args(argv)
@@ -255,7 +275,8 @@ def main(argv=None):
             root = ET.fromstring(raw)
         if args.controller_name is not None and not args.controller:
             raise ValueError("--controller-name requires --controller")
-        measured, issues = inspect(root, tol, args.controller, args.controller_name or "diff_drive_controller")
+        measured, issues = inspect(root, tol, args.controller, args.controller_name or "diff_drive_controller",
+                                   args.twist)
         status = int(bool(issues))
     except (OSError, ValueError, OverflowError, ET.ParseError, ImportError) as exc:
         issues = [dict(code="INPUT", message=str(exc))]

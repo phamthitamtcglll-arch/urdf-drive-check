@@ -24,6 +24,7 @@ jobs:
           model: examples/rover.urdf
           controller: examples/drive.yaml
           controller-name: diff_drive_controller
+          twist: '0.20 0.40'
       - uses: ./
         with:
           model: examples/pair.urdf
@@ -31,3 +32,15 @@ jobs:
         with:
           model: examples/pair.urdf.xacro
           xacro: 'true'
+
+  diffbot:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install ".[xacro,control]"
+      - run: python integration/diffbot.py

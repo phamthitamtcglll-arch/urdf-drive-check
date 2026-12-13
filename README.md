@@ -32,6 +32,23 @@ python -m unittest discover -s tests -v
 
 The examples should report a 0.40 m track and 0.08 m radii on every axle. Change the override to `track:=0.50` to reproduce a TRACK failure. The synthetic models are static fixtures only. The CLI needs no ROS installation for plain URDF. Xacro includes and package lookup may need a sourced ROS environment. Expand only trusted Xacro files.
 
+## Kiểm tra tốc độ / Wheel speed budget
+
+Trên nhánh `main`, dùng `--twist V W` để kiểm tra vận tốc tiến (m/s) và tốc độ quay thân (rad/s) theo giới hạn vận tốc khớp URDF. Ví dụ đầu yêu cầu 1,5 rad/s ở bên trái và 3,5 rad/s ở bên phải. Ví dụ sau vượt giới hạn 4 rad/s ở cả hai bánh phải và trả mã 1.
+
+```sh
+drivecheck examples/rover.urdf --controller examples/drive.yaml --twist 0.20 0.40 --json
+drivecheck examples/rover-gz.urdf --twist 0.32 0.40
+```
+
+From the source checkout, pass a constant body velocity to compute wheel rates. With configured track L and calibrated radii r, left speed is (V − W L/2)/r_left and right speed is (V + W L/2)/r_right. JSON gives signed `required_rad_s` and positive `limit_rad_s` per joint. Missing or invalid URDF velocity limits return 2. The check assumes ideal differential kinematics. It does not predict skid, acceleration limits, torque, controller saturation or actual hardware performance. For CI, use the Action from a reviewed commit containing this feature and set `twist: '0.20 0.40'`. Version v0.1.0 predates this input.
+
+### Reproduce the upstream DiffBot check
+
+After installing both extras, run `python integration/diffbot.py` with network access. It fetches five SHA-256-verified files from a [pinned ROS 2 control demo](https://github.com/ros-controls/ros2_control_demos/tree/a4089b736c756065703333389818d1dba20c555e/example_2), resolves package includes in a temporary directory and runs the installed CLI. No third-party model is bundled.
+
+The demo places the named left wheel at Y = −0.05 m and the right at +0.05 m. Their separation matches the configured 0.10 m. The checker flags only the side convention under [REP 103](https://github.com/ros-infrastructure/rep/blob/master/rep-0103.rst). An extra command of 0.03 m/s requires 2 rad/s at the 0.015 m radius, above both declared 1 rad/s limits. The integration test expects those diagnostics. It checks interpretation of a specific revision, without running hardware or asserting an upstream defect or endorsement.
+
 ## GitHub Action
 
 Add these steps on a Linux runner. Pin actions to reviewed commit SHAs for reproducible use. Set job permissions to `contents: read`. For trusted Xacro also install `xacro==2.1.1` into the selected Python environment and set the input `xacro: 'true'`. Use expanded URDF for untrusted pull requests. Never run untrusted expansions with secrets.
@@ -64,7 +81,8 @@ Both profiles require equal numbers of distinct left and right joints. Each whee
 | Code | Inspect |
 |---|---|
 | AXIS / CYLINDER | Joint unit vector along +Y and cylinder local Z parallel to parent Y after fixed-axis RPY rotation. Vector tolerance 1e-4. |
-| TRACK / SIDE | Signed left minus right Y at the collision centers. Check joint names and separation. |
+| TRACK / SIDE | Absolute Y separation (`track_m`) and signed left minus right Y (`signed_y_m`) are tested separately. |
+| SPEED | Absolute wheel speed exceeds the URDF joint velocity limit for the requested twist. |
 | HEIGHT / STAGGER / ECCENTRIC | Differences in Z and X, or a collision center displaced perpendicular to the axle. |
 | RADIUS | Each cylinder radius versus plugin radius. |
 | TYPE / INERTIAL / PLUGIN | Continuous joint, positive wheel mass, presence of inertia element and plugin filename. |

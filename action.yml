@@ -16,6 +16,10 @@ inputs:
     description: Controller key in parameter YAML
     required: false
     default: ''
+  twist:
+    description: Optional forward speed and yaw rate separated by a space
+    default: ''
+    required: false
   tolerance:
     description: Linear tolerance in metres
     default: '0.001'
@@ -30,8 +34,14 @@ runs:
         CONFIG: ${{ inputs.controller }}
         NODE: ${{ inputs['controller-name'] }}
         TOL: ${{ inputs.tolerance }}
+        TWIST: ${{ inputs.twist }}
       run: |
         args=()
+        if [[ -n "$TWIST" ]]; then
+          read -r -a velocities <<< "$TWIST"
+          if [[ ${#velocities[@]} -ne 2 ]]; then exit 2; fi
+          args+=(--twist "${velocities[@]}")
+        fi
         if [[ -n "$CONFIG" ]]; then args+=("--controller=$CONFIG"); fi
         if [[ -n "$NODE" ]]; then args+=("--controller-name=$NODE"); fi
         case "$EXPAND" in

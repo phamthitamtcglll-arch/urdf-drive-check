@@ -76,6 +76,25 @@ class Cli(unittest.TestCase):
             with self.subTest(cfg=cfg):
                 self.control(2, ROVER, cfg)
 
+    def test_swapped_sides_preserve_physical_track(self):
+        swapped = MODEL.replace("0 0.2 0", "0 TEMP 0").replace("0 -0.2 0", "0 0.2 0").replace("TEMP", "-0.2")
+        result = self.check(swapped, 1)
+        self.assertEqual([i["code"] for i in result["issues"]], ["SIDE"])
+        self.assertEqual(result["measured"]["track_m"], 0.4)
+        self.assertEqual(result["measured"]["signed_y_m"], -0.4)
+
+    def test_speed_limits(self):
+        result = self.control(0, ROVER, YAML, "--twist", "0.20", "0.4")
+        for axle in result["measured"]["axles"]:
+            self.assertAlmostEqual(axle["left"]["required_rad_s"], 1.5)
+            self.assertAlmostEqual(axle["right"]["required_rad_s"], 3.5)
+        self.check(GAZEBO, 0, "--twist", "-0.32", "0")
+        result = self.check(GAZEBO, 1, "--twist", "-0.32", "-0.4")
+        self.assertEqual([i["code"] for i in result["issues"]], ["SPEED", "SPEED"])
+        self.assertTrue(all("right" in i["message"] for i in result["issues"]))
+        self.check(MODEL, 2, "--twist", "0.1", "0")
+        self.check(GAZEBO, 2, "--twist", "nan", "0")
+
     def test_pair(self):
         self.assertEqual(self.check(MODEL, 0)["measured"]["track_m"], 0.4)
 
