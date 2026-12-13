@@ -1,0 +1,30 @@
+name: URDF drive check
+description: Compare wheel collisions with Gazebo Sim DiffDrive parameters
+inputs:
+  model:
+    description: Path to expanded URDF or trusted Xacro
+    required: true
+  xacro:
+    description: Expand trusted Xacro using preinstalled xacro
+    default: 'false'
+    required: false
+  tolerance:
+    description: Linear tolerance in metres
+    default: '0.001'
+    required: false
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        MODEL: ${{ inputs.model }}
+        EXPAND: ${{ inputs.xacro }}
+        TOL: ${{ inputs.tolerance }}
+      run: |
+        args=()
+        case "$EXPAND" in
+          true) args+=(--xacro) ;;
+          false) ;;
+          *) echo "xacro must be true or false"; exit 2 ;;
+        esac
+        python -I "$GITHUB_ACTION_PATH/drivecheck.py" --json --tol="$TOL" "${args[@]}" -- "$MODEL"
