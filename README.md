@@ -2,6 +2,10 @@
 
 Check a differential drive before starting physics. Compare the **wheel collision centers** with Gazebo Sim DiffDrive settings or ros2_control controller YAML across one or more axles, even with rotated joint frames and axial offsets.
 
+[Try the four ROS 2 checks in Colab](https://colab.research.google.com/github/phamthitamtcglll-arch/diffdrive-motion-tests/blob/main/docs/ros2-checks.ipynb) · [Notebook source](https://github.com/phamthitamtcglll-arch/diffdrive-motion-tests/blob/main/docs/ros2-checks.ipynb)
+
+*Chạy thử cả bốn công cụ bằng dữ liệu mẫu, không cần cài ROS.*
+
 ## Chạy nhanh · Tiếng Việt
 
 Từ thư mục repo, dùng môi trường ảo Python 3.10 trở lên. Ví dụ cuối cố ý khai báo vệt bánh 0,50 m thay cho 0,40 m. Kết quả mong đợi là lỗi `TRACK`, mã thoát 1.
